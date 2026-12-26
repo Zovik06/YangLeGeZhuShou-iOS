@@ -1,0 +1,75 @@
+name: iOS build (unsigned)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build unsigned iOS app
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Extract iOS source
+        run: |
+          mkdir -p source
+          unzip -q 'YangLeGeZhuShou-iOS-source-patch(1).zip' -d source
+          test -f source/YangLeGeZhuShou-main/pubspec.yaml
+
+      - name: Install native build tools
+        run: brew install cmake
+
+      - name: Generate iOS runner
+        run: flutter create --platforms=ios --org dev.huangrass .
+        working-directory: source/YangLeGeZhuShou-main
+
+      - name: Build native XCFrameworks
+        run: ./tool/build-ios-native.sh
+        working-directory: source/YangLeGeZhuShou-main
+
+      - name: Configure Xcode project
+        run: |
+          gem install xcodeproj
+          gem install plist
+          ruby tool/configure-ios-project.rb
+        working-directory: source/YangLeGeZhuShou-main
+
+      - name: Resolve Flutter packages
+        run: flutter pub get
+        working-directory: source/YangLeGeZhuShou-main
+
+      - name: Analyze Dart sources
+        run: flutter analyze --no-pub
+        working-directory: source/YangLeGeZhuShou-main
+
+      - name: Build unsigned iOS app
+        run: flutter build ios --release --no-codesign
+        working-directory: source/YangLeGeZhuShou-main
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto build/ios/iphoneos/Runner.app "$RUNNER_TEMP/ipa/Payload/Runner.app"
+          cd "$RUNNER_TEMP/ipa"
+          /usr/bin/zip -qry "$GITHUB_WORKSPACE/YangLeGeZhuShou-unsigned.ipa" Payload
+          unzip -t "$GITHUB_WORKSPACE/YangLeGeZhuShou-unsigned.ipa"
+        working-directory: source/YangLeGeZhuShou-main
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: YangLeGeZhuShou-unsigned-IPA
+          path: YangLeGeZhuShou-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
